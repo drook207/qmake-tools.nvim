@@ -318,15 +318,41 @@ function M.expand(vars, value, depth)
   end))
 end
 
---- Split a Makefile value into words; "..." groups spaces. Backslashes
---- are preserved (Windows paths).
+--- Characters that a backslash escapes inside "..." in a POSIX shell
+local dquote_escapes = { ['"'] = true, ["\\"] = true, ["$"] = true, ["`"] = true }
+
+--- Split a Makefile value into words, like the shell that runs the recipe:
+---   * Unix: "...", '...' and backslash escapes, e.g. -DVERSION=\"1.0\"
+---   * Windows: "..." and \"; all other backslashes are preserved (paths)
 function M.split_words(str)
   local words = {}
-  local cur, in_quote, has = {}, false, false
-  for ch in str:gmatch(".") do
-    if ch == '"' then
-      in_quote, has = not in_quote, true
-    elseif ch:match("%s") and not in_quote then
+  local cur, quote, has = {}, nil, false
+  local i, n = 1, #str
+  while i <= n do
+    local ch = str:sub(i, i)
+    local nxt = str:sub(i + 1, i + 1)
+    local escapes = false
+    if ch == "\\" and nxt ~= "" then
+      if kits.is_win then
+        escapes = nxt == '"'
+      elseif quote == '"' then
+        escapes = dquote_escapes[nxt] or false
+      else
+        escapes = quote == nil
+      end
+    end
+    if escapes then
+      table.insert(cur, nxt)
+      i = i + 1
+    elseif quote then
+      if ch == quote then
+        quote = nil
+      else
+        table.insert(cur, ch)
+      end
+    elseif ch == '"' or (ch == "'" and not kits.is_win) then
+      quote, has = ch, true
+    elseif ch:match("%s") then
       if has or #cur > 0 then
         table.insert(words, table.concat(cur))
         cur, has = {}, false
@@ -334,6 +360,7 @@ function M.split_words(str)
     else
       table.insert(cur, ch)
     end
+    i = i + 1
   end
   if has or #cur > 0 then
     table.insert(words, table.concat(cur))
